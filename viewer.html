@@ -15,15 +15,15 @@
     .wrap { display: flex; flex-direction: column; height: 100dvh; }
     .header {
       background: #111827; color: #fff; padding: 10px 12px;
-      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
     }
     .back-btn {
       text-decoration: none; color: #fff; background: #374151;
-      padding: 7px 12px; border-radius: 8px; font-size: 13px; font-weight: 700;
+      padding: 7px 10px; border-radius: 8px; font-size: 13px; font-weight: 700;
     }
-    select, .icon-btn {
-      padding: 7px 10px; border-radius: 8px; border: 1px solid #4b5563;
-      background: #1f2937; color: #fff; font-size: 14px; font-weight: 700;
+    .header select, .icon-btn {
+      padding: 7px 9px; border-radius: 8px; border: 1px solid #4b5563;
+      background: #1f2937; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer;
     }
     .tabs {
       display: flex; background: #e5e7eb; padding: 4px; gap: 4px;
@@ -33,9 +33,20 @@
       font-size: 14px; font-weight: 700; background: transparent; color: #374151; cursor: pointer;
     }
     .tab-btn.active { background: #ffffff; color: #111827; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .filter-box {
+      background: #fff; border-bottom: 1px solid #e5e7eb; padding: 8px 12px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .date-row {
+      display: flex; align-items: center; gap: 8px;
+    }
+    .date-row span { font-size: 13px; font-weight: 700; color: #374151; white-space: nowrap; }
+    #dateSelect {
+      flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid #cbd5e1;
+      background: #f8fafc; color: #111827; font-size: 14px; font-weight: 700;
+    }
     .filters {
-      display: flex; align-items: center; gap: 12px; padding: 8px 12px;
-      background: #fff; border-bottom: 1px solid #e5e7eb; font-size: 13px; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 12px; font-size: 13px; flex-wrap: wrap;
     }
     .filters label { display: flex; align-items: center; gap: 4px; font-weight: 700; }
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
@@ -93,9 +104,10 @@
 <body>
   <div class="wrap">
     <div class="header">
-      <a class="back-btn" href="./index.html">← 記録に戻る</a>
+      <a class="back-btn" href="./index.html">← 記録</a>
       <select id="monthSelect" onchange="loadMonth(this.value)"></select>
-      <button class="icon-btn" onclick="loadMonth(currentMonth)">🔄 更新</button>
+      <button class="icon-btn" onclick="loadMonth(currentMonth)">🔄</button>
+      <button class="icon-btn" onclick="openConfig()" aria-label="設定">⚙️</button>
       <span id="countInfo" style="margin-left:auto;font-size:12px;color:#d1d5db;">読込中…</span>
     </div>
 
@@ -104,12 +116,19 @@
       <button id="tabList" class="tab-btn" onclick="switchTab('list')">📝 履歴・メモ</button>
     </div>
 
-    <div class="filters">
-      <label><input type="checkbox" id="fG" checked onchange="renderAll()"><span class="dot" style="background:#0284c7"></span>G</label>
-      <label><input type="checkbox" id="fU" checked onchange="renderAll()"><span class="dot" style="background:#111827"></span>U</label>
-      <label><input type="checkbox" id="fM" checked onchange="renderAll()"><span class="dot" style="background:#d97706"></span>無</label>
-      <label><input type="checkbox" id="fCancel" checked onchange="renderAll()">キャンセル</label>
-      <label id="todayWrap" style="display:none;"><input type="checkbox" id="fToday" onchange="renderList()">本日の営業のみ</label>
+    <div class="filter-box">
+      <div class="date-row">
+        <span>📅 営業日</span>
+        <select id="dateSelect" onchange="onDateChange(this.value)">
+          <option value="ALL">全日程</option>
+        </select>
+      </div>
+      <div class="filters">
+        <label><input type="checkbox" id="fG" checked onchange="renderAll(false)"><span class="dot" style="background:#0284c7"></span>G</label>
+        <label><input type="checkbox" id="fU" checked onchange="renderAll(false)"><span class="dot" style="background:#111827"></span>U</label>
+        <label><input type="checkbox" id="fM" checked onchange="renderAll(false)"><span class="dot" style="background:#d97706"></span>無</label>
+        <label><input type="checkbox" id="fCancel" checked onchange="renderAll(false)">キャンセル</label>
+      </div>
     </div>
 
     <div id="mapPane">
@@ -130,12 +149,14 @@
   <script src="./config.js"></script>
   <script>
     const TYPE_COLOR = { 'G': '#0284c7', 'U': '#111827', '無': '#d97706' };
+    const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+
     let currentMonth = '';
+    let selectedDate = 'ALL';
     let allRecords = [];
     let dirtyMemos = {};
     let activeTab = 'map';
 
-    // 地図の初期化（OpenStreetMap + 国土地理院地図 切替対応）
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19, attribution: '&copy; OpenStreetMap'
     });
@@ -152,11 +173,25 @@
         .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    function getBizDateKey(dateObj) {
-      const d = new Date(dateObj.getTime());
+    function parseDateTime(str) {
+      const m = String(str || '').match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+      if (!m) return null;
+      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
+    }
+
+    // 朝5時切り替えの営業日キー（YYYY/MM/DD）と表示名（MM/DD(曜)）を算出
+    function getBizDateInfo(str) {
+      const d = parseDateTime(str);
+      if (!d) return { key: '', label: '' };
       if (d.getHours() < 5) d.setDate(d.getDate() - 1);
       const pad = n => String(n).padStart(2, '0');
-      return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+      const key = `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+      const label = `${pad(d.getMonth() + 1)}/${pad(d.getDate())}(${WEEKDAYS[d.getDay()]})`;
+      return { key, label };
+    }
+
+    function openConfig() {
+      openSettingsModal(() => loadMonth(currentMonth));
     }
 
     function switchTab(tab) {
@@ -165,11 +200,41 @@
       document.getElementById('tabList').classList.toggle('active', tab === 'list');
       document.getElementById('mapPane').style.display = tab === 'map' ? 'block' : 'none';
       document.getElementById('listPane').style.display = tab === 'list' ? 'block' : 'none';
-      document.getElementById('todayWrap').style.display = tab === 'list' ? 'flex' : 'none';
       updateSaveBar();
       if (tab === 'map') {
         setTimeout(() => map.invalidateSize(), 50);
       }
+    }
+
+    function buildDateOptions() {
+      const counts = {};
+      const labels = {};
+      allRecords.forEach(r => {
+        const info = getBizDateInfo(r.orderTime);
+        r._bizKey = info.key;
+        if (info.key) {
+          counts[info.key] = (counts[info.key] || 0) + 1;
+          labels[info.key] = info.label;
+        }
+      });
+
+      const keys = Object.keys(counts).sort((a, b) => b.localeCompare(a));
+      const sel = document.getElementById('dateSelect');
+      let html = `<option value="ALL">全日程 (${allRecords.length}件)</option>`;
+      keys.forEach(k => {
+        html += `<option value="${escapeHtml(k)}">${escapeHtml(labels[k])} (${counts[k]}件)</option>`;
+      });
+      sel.innerHTML = html;
+
+      if (selectedDate !== 'ALL' && !counts[selectedDate]) {
+        selectedDate = 'ALL';
+      }
+      sel.value = selectedDate;
+    }
+
+    function onDateChange(val) {
+      selectedDate = val;
+      renderAll(true);
     }
 
     function getFilteredRecords() {
@@ -179,6 +244,7 @@
       const showCancel = document.getElementById('fCancel').checked;
 
       return allRecords.filter(r => {
+        if (selectedDate !== 'ALL' && r._bizKey !== selectedDate) return false;
         if (r.type === 'G' && !showG) return false;
         if (r.type === 'U' && !showU) return false;
         if (r.type === '無' && !showM) return false;
@@ -189,13 +255,21 @@
     }
 
     async function loadMonth(month) {
+      if (!hasValidConfig()) {
+        document.getElementById('countInfo').textContent = '未設定';
+        openConfig();
+        return;
+      }
+
       document.getElementById('countInfo').textContent = '読込中…';
       dirtyMemos = {};
+      selectedDate = 'ALL';
       updateSaveBar();
 
+      const cfg = getAppConfig();
       try {
-        const url = APP_CONFIG.GAS_URL
-          + '?key=' + encodeURIComponent(APP_CONFIG.SECRET_KEY)
+        const url = cfg.GAS_URL
+          + '?key=' + encodeURIComponent(cfg.SECRET_KEY)
           + (month ? '&month=' + encodeURIComponent(month) : '');
         const res = await fetch(url);
         const data = await res.json();
@@ -210,10 +284,11 @@
           `<option value="${escapeHtml(m)}" ${m === currentMonth ? 'selected' : ''}>${escapeHtml(m)}</option>`
         ).join('');
 
+        buildDateOptions();
         renderAll(true);
       } catch (e) {
         document.getElementById('countInfo').textContent = '読込エラー';
-        alert('データ取得に失敗しました: ' + e.message);
+        alert('データ取得に失敗しました（右上の⚙️からURLや合言葉を確認してください）:\n' + e.message);
       }
     }
 
@@ -293,15 +368,7 @@
 
     function renderList() {
       const pane = document.getElementById('listPane');
-      let rows = getFilteredRecords().slice().reverse();
-
-      if (document.getElementById('fToday').checked) {
-        const todayKey = getBizDateKey(new Date());
-        rows = rows.filter(r => {
-          const d = new Date(r.orderTime);
-          return !isNaN(d.getTime()) && getBizDateKey(d) === todayKey;
-        });
-      }
+      const rows = getFilteredRecords().slice().reverse();
 
       if (rows.length === 0) {
         pane.innerHTML = '<div class="empty-msg">該当する記録がありません</div>';
@@ -363,12 +430,13 @@
       btn.disabled = true;
       btn.textContent = '保存中…';
 
+      const cfg = getAppConfig();
       try {
-        const res = await fetch(APP_CONFIG.GAS_URL, {
+        const res = await fetch(cfg.GAS_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
-            key: APP_CONFIG.SECRET_KEY,
+            key: cfg.SECRET_KEY,
             action: 'updateMemos',
             month: currentMonth,
             updates: updates
