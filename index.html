@@ -22,6 +22,9 @@
       display: flex; align-items: center; justify-content: space-between;
       gap: 8px; flex-shrink: 0;
     }
+    .top-right {
+      display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+    }
     .status-pill {
       font-size: 13px; padding: 6px 12px; border-radius: 999px;
       background: #1f2937; color: #d1d5db; border: 1px solid #374151;
@@ -31,8 +34,8 @@
     .status-pill.ok { color: #86efac; }
     .nav-btn {
       text-decoration: none; font-size: 14px; font-weight: 700;
-      color: #e5e7eb; background: #374151; padding: 8px 14px;
-      border-radius: 10px; white-space: nowrap;
+      color: #e5e7eb; background: #374151; padding: 8px 12px;
+      border-radius: 10px; white-space: nowrap; border: none; cursor: pointer;
     }
     .nav-btn:active { background: #4b5563; }
 
@@ -75,7 +78,10 @@
   <div class="app">
     <div class="topbar">
       <div id="statusPill" class="status-pill" onclick="flushQueue(true)">待機中</div>
-      <a class="nav-btn" href="./viewer.html">🗺️ マップ・履歴</a>
+      <div class="top-right">
+        <a class="nav-btn" href="./viewer.html">🗺️ マップ・履歴</a>
+        <button class="nav-btn" onclick="openConfig()" aria-label="設定">⚙️</button>
+      </div>
     </div>
 
     <div id="stageBadge" class="stage-badge">配車・無線を受けたらタップ</div>
@@ -158,7 +164,13 @@
       setTimeout(() => { tapLocked = false; }, 600);
     }
 
-    // Uber・Googleマップが掴んでいる直近GPSを素早く借りる設定
+    function openConfig() {
+      openSettingsModal(() => {
+        updateStatusPill();
+        flushQueue();
+      });
+    }
+
     function captureGps() {
       return new Promise(resolve => {
         if (!navigator.geolocation) {
@@ -211,6 +223,11 @@
         if (isOk) pill.classList.add('ok');
         return;
       }
+      if (!hasValidConfig()) {
+        pill.textContent = '⚙️ 初期設定が必要です';
+        pill.classList.add('pending');
+        return;
+      }
       if (sendQueue.length > 0) {
         pill.textContent = isFlushing
           ? `送信中… (残${sendQueue.length}件)`
@@ -222,9 +239,12 @@
       }
     }
 
-    // ① 受注タップ
     function startOrder(type) {
       if (tapLocked) return;
+      if (!hasValidConfig()) {
+        openConfig();
+        return;
+      }
       lockTap();
       buzz();
 
@@ -260,7 +280,6 @@
       });
     }
 
-    // ② 乗車タップ
     function recordBoard() {
       if (tapLocked || !activeTrip) return;
       lockTap();
@@ -285,7 +304,6 @@
       });
     }
 
-    // ③ 降車タップ
     function recordAlight() {
       if (tapLocked || !activeTrip) return;
       lockTap();
@@ -295,7 +313,6 @@
       const id = finished.id;
       finished.alightTime = formatNow();
 
-      // 画面は即座に待機へ戻す
       activeTrip = null;
       saveActive();
       render();
@@ -314,7 +331,6 @@
       });
     }
 
-    // 迎車中のお客様キャンセル（受注地のみ記録）
     function cancelAsOrderOnly() {
       if (tapLocked || !activeTrip) return;
       lockTap();
@@ -337,7 +353,6 @@
       });
     }
 
-    // 押し間違い（記録せず破棄）
     function discardCurrent() {
       if (tapLocked || !activeTrip) return;
       if (!confirm('今の入力を記録せずに待機状態へ戻しますか？')) return;
@@ -350,7 +365,6 @@
 
     function enqueueTrip(trip) {
       sendQueue.push({
-        key: APP_CONFIG.SECRET_KEY,
         action: 'saveTrip',
         type: trip.type,
         orderTime: trip.orderTime,
@@ -369,6 +383,10 @@
     }
 
     async function flushQueue(manual) {
+      if (!hasValidConfig()) {
+        if (manual) openConfig();
+        return;
+      }
       if (isFlushing || sendQueue.length === 0) {
         if (manual) updateStatusPill('未送信データはありません', true);
         return;
@@ -376,10 +394,11 @@
       isFlushing = true;
       updateStatusPill();
 
+      const cfg = getAppConfig();
       while (sendQueue.length > 0) {
-        const item = sendQueue[0];
+        const item = Object.assign({}, sendQueue[0], { key: cfg.SECRET_KEY });
         try {
-          const res = await fetch(APP_CONFIG.GAS_URL, {
+          const res = await fetch(cfg.GAS_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(item)
@@ -409,7 +428,11 @@
     }
 
     render();
-    flushQueue();
+    if (!hasValidConfig()) {
+      openConfig();
+    } else {
+      flushQueue();
+    }
   </script>
 </body>
 </html>
