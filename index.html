@@ -15,8 +15,10 @@
       overflow: hidden;
     }
     .app {
+      position: fixed; top: 0; left: 0; right: 0; height: 100%;
       display: flex; flex-direction: column;
-      height: 100dvh; padding: 12px; gap: 12px;
+      padding: calc(12px + env(safe-area-inset-top, 0px)) 12px calc(24px + env(safe-area-inset-bottom, 0px)) 12px;
+      gap: 12px;
     }
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
@@ -61,13 +63,14 @@
     .sub-caption { font-size: 16px; font-weight: 600; opacity: 0.9; margin-top: 8px; }
 
     .footer-actions {
-      display: flex; justify-content: space-between; align-items: center;
+      display: flex; justify-content: space-between; align-items: stretch;
       gap: 10px; min-height: 44px; flex-shrink: 0;
     }
     .sub-btn {
-      flex: 1; padding: 12px 10px; border-radius: 12px;
+      flex: 1; padding: 10px 8px; border-radius: 12px;
       border: 1px solid #4b5563; background: #1f2937; color: #e5e7eb;
-      font-size: 13px; font-weight: 700; cursor: pointer; text-align: center;
+      font-size: 13px; font-weight: 700; line-height: 1.35; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; text-align: center;
     }
     .sub-btn.cancel { border-color: #f59e0b; color: #fde68a; }
     .sub-btn:active { background: #374151; }
@@ -75,7 +78,7 @@
   </style>
 </head>
 <body>
-  <div class="app">
+  <div id="appRoot" class="app">
     <div class="topbar">
       <div id="statusPill" class="status-pill" onclick="flushQueue(true)">待機中</div>
       <div class="top-right">
@@ -108,10 +111,10 @@
 
     <div id="footerActions" class="footer-actions">
       <button id="btnCustomerCancel" class="sub-btn cancel hidden" onclick="cancelAsOrderOnly()">
-        お客様キャンセル（受注地のみ記録）
+        お客様キャンセル<br>（受注地のみ記録）
       </button>
       <button id="btnDiscard" class="sub-btn hidden" onclick="discardCurrent()">
-        押し間違い（記録せず戻す）
+        押し間違い<br>（記録せず戻す）
       </button>
     </div>
   </div>
@@ -126,6 +129,19 @@
     let gpsPromises = {};
     let tapLocked = false;
     let isFlushing = false;
+
+    function syncViewportHeight() {
+      const root = document.getElementById('appRoot');
+      if (!root) return;
+      const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (h > 0) root.style.height = Math.floor(h) + 'px';
+    }
+    window.addEventListener('resize', syncViewportHeight);
+    window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 150));
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncViewportHeight);
+    }
+    syncViewportHeight();
 
     function loadJson(key, fallback) {
       try {
@@ -213,6 +229,7 @@
         btnDiscard.classList.remove('hidden');
       }
       updateStatusPill();
+      syncViewportHeight();
     }
 
     function updateStatusPill(tempText, isOk) {
