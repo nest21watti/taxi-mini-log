@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>配車ログ</title>
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#111827">
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #111827; color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: flex; flex-direction: column;
+      height: 100dvh; padding: 12px; gap: 12px;
+    }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; flex-shrink: 0;
+    }
+    .status-pill {
+      font-size: 13px; padding: 6px 12px; border-radius: 999px;
+      background: #1f2937; color: #d1d5db; border: 1px solid #374151;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .status-pill.pending { background: #78350f; color: #fef3c7; border-color: #f59e0b; cursor: pointer; }
+    .status-pill.ok { color: #86efac; }
+    .nav-btn {
+      text-decoration: none; font-size: 14px; font-weight: 700;
+      color: #e5e7eb; background: #374151; padding: 8px 14px;
+      border-radius: 10px; white-space: nowrap;
+    }
+    .nav-btn:active { background: #4b5563; }
+
+    .stage-badge {
+      text-align: center; font-size: 18px; font-weight: 700;
+      letter-spacing: 0.05em; min-height: 26px; color: #e5e7eb; flex-shrink: 0;
+    }
+
+    .main-area {
+      flex: 1; display: flex; gap: 12px; min-height: 0;
+    }
+    .big-btn {
+      flex: 1; border: none; border-radius: 20px; color: #ffffff;
+      font-weight: 900; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      box-shadow: 0 6px 0 rgba(0,0,0,0.35);
+      transition: transform 0.06s ease, opacity 0.1s ease;
+    }
+    .big-btn:active { transform: translateY(3px); box-shadow: 0 3px 0 rgba(0,0,0,0.35); }
+    .big-btn.green { background: #16a34a; font-size: 56px; }
+    .big-btn.amber { background: #d97706; font-size: 64px; }
+    .big-btn.red { background: #dc2626; font-size: 64px; }
+    .sub-caption { font-size: 16px; font-weight: 600; opacity: 0.9; margin-top: 8px; }
+
+    .footer-actions {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 10px; min-height: 44px; flex-shrink: 0;
+    }
+    .sub-btn {
+      flex: 1; padding: 12px 10px; border-radius: 12px;
+      border: 1px solid #4b5563; background: #1f2937; color: #e5e7eb;
+      font-size: 13px; font-weight: 700; cursor: pointer; text-align: center;
+    }
+    .sub-btn.cancel { border-color: #f59e0b; color: #fde68a; }
+    .sub-btn:active { background: #374151; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div id="statusPill" class="status-pill" onclick="flushQueue(true)">待機中</div>
+      <a class="nav-btn" href="./viewer.html">🗺️ マップ・履歴</a>
+    </div>
+
+    <div id="stageBadge" class="stage-badge">配車・無線を受けたらタップ</div>
+
+    <div id="idleView" class="main-area">
+      <button class="big-btn green" onclick="startOrder('G')">G</button>
+      <button class="big-btn green" onclick="startOrder('U')">U</button>
+      <button class="big-btn green" onclick="startOrder('無')">無</button>
+    </div>
+
+    <div id="boardView" class="main-area hidden">
+      <button class="big-btn amber" onclick="recordBoard()">
+        乗車
+        <span class="sub-caption">お客様が乗ったらタップ</span>
+      </button>
+    </div>
+
+    <div id="alightView" class="main-area hidden">
+      <button class="big-btn red" onclick="recordAlight()">
+        降車
+        <span class="sub-caption">お客様が降りたらタップ</span>
+      </button>
+    </div>
+
+    <div id="footerActions" class="footer-actions">
+      <button id="btnCustomerCancel" class="sub-btn cancel hidden" onclick="cancelAsOrderOnly()">
+        お客様キャンセル（受注地のみ記録）
+      </button>
+      <button id="btnDiscard" class="sub-btn hidden" onclick="discardCurrent()">
+        押し間違い（記録せず戻す）
+      </button>
+    </div>
+  </div>
+
+  <script src="./config.js"></script>
+  <script>
+    const ACTIVE_KEY = 'taxi_mini_active_v1';
+    const QUEUE_KEY = 'taxi_mini_queue_v1';
+
+    let activeTrip = loadJson(ACTIVE_KEY, null);
+    let sendQueue = loadJson(QUEUE_KEY, []);
+    let gpsPromises = {};
+    let tapLocked = false;
+    let isFlushing = false;
+
+    function loadJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function saveActive() {
+      if (activeTrip) {
+        localStorage.setItem(ACTIVE_KEY, JSON.stringify(activeTrip));
+      } else {
+        localStorage.removeItem(ACTIVE_KEY);
+      }
+    }
+
+    function saveQueue() {
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(sendQueue));
+      updateStatusPill();
+    }
+
+    function formatNow() {
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function buzz() {
+      if (navigator.vibrate) navigator.vibrate(40);
+    }
+
+    function lockTap() {
+      tapLocked = true;
+      setTimeout(() => { tapLocked = false; }, 600);
+    }
+
+    // Uber・Googleマップが掴んでいる直近GPSを素早く借りる設定
+    function captureGps() {
+      return new Promise(resolve => {
+        if (!navigator.geolocation) {
+          resolve({ lat: '', lng: '' });
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+          () => resolve({ lat: '', lng: '' }),
+          { enableHighAccuracy: true, timeout: 5000, maximumAge: 15000 }
+        );
+      });
+    }
+
+    function render() {
+      const idleView = document.getElementById('idleView');
+      const boardView = document.getElementById('boardView');
+      const alightView = document.getElementById('alightView');
+      const badge = document.getElementById('stageBadge');
+      const btnCancel = document.getElementById('btnCustomerCancel');
+      const btnDiscard = document.getElementById('btnDiscard');
+
+      idleView.classList.add('hidden');
+      boardView.classList.add('hidden');
+      alightView.classList.add('hidden');
+      btnCancel.classList.add('hidden');
+      btnDiscard.classList.add('hidden');
+
+      if (!activeTrip) {
+        idleView.classList.remove('hidden');
+        badge.textContent = '配車・無線を受けたらタップ';
+      } else if (activeTrip.step === 'board') {
+        boardView.classList.remove('hidden');
+        badge.textContent = `【${activeTrip.type}】 迎車中`;
+        btnCancel.classList.remove('hidden');
+        btnDiscard.classList.remove('hidden');
+      } else if (activeTrip.step === 'alight') {
+        alightView.classList.remove('hidden');
+        badge.textContent = `【${activeTrip.type}】 実車中`;
+        btnDiscard.classList.remove('hidden');
+      }
+      updateStatusPill();
+    }
+
+    function updateStatusPill(tempText, isOk) {
+      const pill = document.getElementById('statusPill');
+      pill.classList.remove('pending', 'ok');
+      if (tempText) {
+        pill.textContent = tempText;
+        if (isOk) pill.classList.add('ok');
+        return;
+      }
+      if (sendQueue.length > 0) {
+        pill.textContent = isFlushing
+          ? `送信中… (残${sendQueue.length}件)`
+          : `未送信 ${sendQueue.length}件 (タップで再送)`;
+        pill.classList.add('pending');
+      } else {
+        pill.textContent = '記録準備OK';
+        pill.classList.add('ok');
+      }
+    }
+
+    // ① 受注タップ
+    function startOrder(type) {
+      if (tapLocked) return;
+      lockTap();
+      buzz();
+
+      const id = Date.now().toString();
+      activeTrip = {
+        id: id,
+        step: 'board',
+        type: type,
+        orderTime: formatNow(),
+        orderLat: '',
+        orderLng: '',
+        boardTime: '',
+        boardLat: '',
+        boardLng: '',
+        alightTime: '',
+        alightLat: '',
+        alightLng: '',
+        memo: ''
+      };
+      saveActive();
+      render();
+      updateStatusPill('受注位置を取得中…');
+
+      gpsPromises[id] = {};
+      gpsPromises[id].order = captureGps().then(pos => {
+        if (activeTrip && activeTrip.id === id) {
+          activeTrip.orderLat = pos.lat;
+          activeTrip.orderLng = pos.lng;
+          saveActive();
+        }
+        updateStatusPill();
+        return pos;
+      });
+    }
+
+    // ② 乗車タップ
+    function recordBoard() {
+      if (tapLocked || !activeTrip) return;
+      lockTap();
+      buzz();
+
+      const id = activeTrip.id;
+      activeTrip.step = 'alight';
+      activeTrip.boardTime = formatNow();
+      saveActive();
+      render();
+      updateStatusPill('迎車位置を取得中…');
+
+      if (!gpsPromises[id]) gpsPromises[id] = {};
+      gpsPromises[id].board = captureGps().then(pos => {
+        if (activeTrip && activeTrip.id === id) {
+          activeTrip.boardLat = pos.lat;
+          activeTrip.boardLng = pos.lng;
+          saveActive();
+        }
+        updateStatusPill();
+        return pos;
+      });
+    }
+
+    // ③ 降車タップ
+    function recordAlight() {
+      if (tapLocked || !activeTrip) return;
+      lockTap();
+      buzz();
+
+      const finished = Object.assign({}, activeTrip);
+      const id = finished.id;
+      finished.alightTime = formatNow();
+
+      // 画面は即座に待機へ戻す
+      activeTrip = null;
+      saveActive();
+      render();
+      updateStatusPill('降車位置を取得・送信中…');
+
+      const pendingOrder = gpsPromises[id]?.order || Promise.resolve(null);
+      const pendingBoard = gpsPromises[id]?.board || Promise.resolve(null);
+      const pendingAlight = captureGps();
+
+      Promise.all([pendingOrder, pendingBoard, pendingAlight]).then(([oPos, bPos, aPos]) => {
+        if (oPos && finished.orderLat === '') { finished.orderLat = oPos.lat; finished.orderLng = oPos.lng; }
+        if (bPos && finished.boardLat === '') { finished.boardLat = bPos.lat; finished.boardLng = bPos.lng; }
+        if (aPos) { finished.alightLat = aPos.lat; finished.alightLng = aPos.lng; }
+        delete gpsPromises[id];
+        enqueueTrip(finished);
+      });
+    }
+
+    // 迎車中のお客様キャンセル（受注地のみ記録）
+    function cancelAsOrderOnly() {
+      if (tapLocked || !activeTrip) return;
+      lockTap();
+      buzz();
+
+      const cancelled = Object.assign({}, activeTrip);
+      const id = cancelled.id;
+      cancelled.memo = 'キャンセル';
+
+      activeTrip = null;
+      saveActive();
+      render();
+      updateStatusPill('キャンセルを受注地のみで送信中…');
+
+      const pendingOrder = gpsPromises[id]?.order || Promise.resolve(null);
+      pendingOrder.then(oPos => {
+        if (oPos && cancelled.orderLat === '') { cancelled.orderLat = oPos.lat; cancelled.orderLng = oPos.lng; }
+        delete gpsPromises[id];
+        enqueueTrip(cancelled);
+      });
+    }
+
+    // 押し間違い（記録せず破棄）
+    function discardCurrent() {
+      if (tapLocked || !activeTrip) return;
+      if (!confirm('今の入力を記録せずに待機状態へ戻しますか？')) return;
+      buzz();
+      delete gpsPromises[activeTrip.id];
+      activeTrip = null;
+      saveActive();
+      render();
+    }
+
+    function enqueueTrip(trip) {
+      sendQueue.push({
+        key: APP_CONFIG.SECRET_KEY,
+        action: 'saveTrip',
+        type: trip.type,
+        orderTime: trip.orderTime,
+        orderLat: trip.orderLat,
+        orderLng: trip.orderLng,
+        boardTime: trip.boardTime,
+        boardLat: trip.boardLat,
+        boardLng: trip.boardLng,
+        alightTime: trip.alightTime,
+        alightLat: trip.alightLat,
+        alightLng: trip.alightLng,
+        memo: trip.memo
+      });
+      saveQueue();
+      flushQueue();
+    }
+
+    async function flushQueue(manual) {
+      if (isFlushing || sendQueue.length === 0) {
+        if (manual) updateStatusPill('未送信データはありません', true);
+        return;
+      }
+      isFlushing = true;
+      updateStatusPill();
+
+      while (sendQueue.length > 0) {
+        const item = sendQueue[0];
+        try {
+          const res = await fetch(APP_CONFIG.GAS_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(item)
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (data.status !== 'success') throw new Error(data.message || 'GAS error');
+          sendQueue.shift();
+          saveQueue();
+        } catch (e) {
+          break;
+        }
+      }
+
+      isFlushing = false;
+      if (sendQueue.length === 0) {
+        updateStatusPill('送信完了 ✔', true);
+        setTimeout(() => updateStatusPill(), 2500);
+      } else {
+        updateStatusPill();
+      }
+    }
+
+    window.addEventListener('online', () => flushQueue());
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    render();
+    flushQueue();
+  </script>
+</body>
+</html>
