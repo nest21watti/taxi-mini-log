@@ -54,9 +54,9 @@
       background: #f8fafc; color: #111827; font-size: 14px; font-weight: 700;
     }
     .filters {
-      display: flex; align-items: center; gap: 12px; font-size: 13px; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 10px; font-size: 13px; flex-wrap: wrap;
     }
-    .filters label { display: flex; align-items: center; gap: 4px; font-weight: 700; }
+    .filters label { display: flex; align-items: center; gap: 3px; font-weight: 700; }
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 
     #mapPane { flex: 1; position: relative; min-height: 0; }
@@ -85,12 +85,24 @@
     .card.type-G { border-left-color: #0284c7; }
     .card.type-U { border-left-color: #111827; }
     .card.type-無 { border-left-color: #d97706; }
+    .card.type-手 { border-left-color: #7c3aed; }
+    .card.type-待 { border-left-color: #0d9488; }
     .card-head {
       display: flex; justify-content: space-between; align-items: center;
-      font-weight: 700; font-size: 14px; margin-bottom: 6px;
+      font-weight: 700; font-size: 14px; margin-bottom: 6px; gap: 8px;
     }
-    .badge {
-      padding: 2px 8px; border-radius: 6px; color: #fff; font-size: 12px; margin-right: 6px;
+    .head-left {
+      display: flex; align-items: center; gap: 6px;
+    }
+    .type-select {
+      padding: 4px 8px; border-radius: 7px; border: 2px solid transparent;
+      color: #fff; font-size: 13px; font-weight: 800; cursor: pointer;
+    }
+    .type-select.dirty {
+      box-shadow: 0 0 0 2px #2563eb;
+    }
+    .type-select option {
+      background: #ffffff; color: #111827; font-weight: 700;
     }
     .row-info { font-size: 12px; color: #374151; line-height: 1.55; margin-bottom: 4px; }
     .memo-input {
@@ -143,6 +155,8 @@
         <label><input type="checkbox" id="fG" checked onchange="renderAll(false)"><span class="dot" style="background:#0284c7"></span>G</label>
         <label><input type="checkbox" id="fU" checked onchange="renderAll(false)"><span class="dot" style="background:#111827"></span>U</label>
         <label><input type="checkbox" id="fM" checked onchange="renderAll(false)"><span class="dot" style="background:#d97706"></span>無</label>
+        <label><input type="checkbox" id="fH" checked onchange="renderAll(false)"><span class="dot" style="background:#7c3aed"></span>手</label>
+        <label><input type="checkbox" id="fW" checked onchange="renderAll(false)"><span class="dot" style="background:#0d9488"></span>待</label>
         <label><input type="checkbox" id="fCancel" checked onchange="renderAll(false)">キャンセル</label>
       </div>
     </div>
@@ -157,20 +171,27 @@
 
     <div id="listPane"></div>
     <div id="saveBar" class="save-bar">
-      <button id="saveMemoBtn" class="save-btn" onclick="saveMemos()">💾 変更したメモを保存</button>
+      <button id="saveBtn" class="save-btn" onclick="saveChanges()">💾 変更を保存</button>
     </div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="./config.js"></script>
   <script>
-    const TYPE_COLOR = { 'G': '#0284c7', 'U': '#111827', '無': '#d97706' };
+    const ALL_TYPES = ['G', 'U', '無', '手', '待'];
+    const TYPE_COLOR = {
+      'G': '#0284c7',
+      'U': '#111827',
+      '無': '#d97706',
+      '手': '#7c3aed',
+      '待': '#0d9488'
+    };
     const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 
     let currentMonth = '';
-    let selectedDate = 'ALL';
+    let selectedDate = '';
     let allRecords = [];
-    let dirtyMemos = {};
+    let dirtyRecords = {};
     let activeTab = 'map';
 
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -182,6 +203,10 @@
     const map = L.map('map', { center: [34.6851, 135.8048], zoom: 13, layers: [osm] });
     L.control.layers({ '標準マップ(OSM)': osm, '地理院地図': gsi }, null, { position: 'topright' }).addTo(map);
     const drawLayer = L.layerGroup().addTo(map);
+
+    function isDirectType(t) {
+      return t === '手' || t === '待';
+    }
 
     function syncViewportHeight() {
       const wrap = document.getElementById('appWrap');
@@ -236,11 +261,11 @@
       syncViewportHeight();
     }
 
-    function buildDateOptions() {
+    function buildDateOptions(selectLatest) {
       const counts = {};
       const labels = {};
       allRecords.forEach(r => {
-        const info = getBizDateInfo(r.orderTime);
+        const info = getBizDateInfo(r.orderTime || r.boardTime || r.alightTime);
         r._bizKey = info.key;
         if (info.key) {
           counts[info.key] = (counts[info.key] || 0) + 1;
@@ -256,8 +281,10 @@
       });
       sel.innerHTML = html;
 
-      if (selectedDate !== 'ALL' && !counts[selectedDate]) {
-        selectedDate = 'ALL';
+      if (selectLatest) {
+        selectedDate = keys.length > 0 ? keys[0] : 'ALL';
+      } else if (selectedDate !== 'ALL' && !counts[selectedDate]) {
+        selectedDate = keys.length > 0 ? keys[0] : 'ALL';
       }
       sel.value = selectedDate;
     }
@@ -268,17 +295,19 @@
     }
 
     function getFilteredRecords() {
-      const showG = document.getElementById('fG').checked;
-      const showU = document.getElementById('fU').checked;
-      const showM = document.getElementById('fM').checked;
+      const show = {
+        'G': document.getElementById('fG').checked,
+        'U': document.getElementById('fU').checked,
+        '無': document.getElementById('fM').checked,
+        '手': document.getElementById('fH').checked,
+        '待': document.getElementById('fW').checked
+      };
       const showCancel = document.getElementById('fCancel').checked;
 
       return allRecords.filter(r => {
         if (selectedDate !== 'ALL' && r._bizKey !== selectedDate) return false;
-        if (r.type === 'G' && !showG) return false;
-        if (r.type === 'U' && !showU) return false;
-        if (r.type === '無' && !showM) return false;
-        const isCancel = !r.boardTime && r.memo.includes('キャンセル');
+        if (show.hasOwnProperty(r.type) && !show[r.type]) return false;
+        const isCancel = !r.boardTime && String(r.memo || '').includes('キャンセル');
         if (isCancel && !showCancel) return false;
         return true;
       });
@@ -292,8 +321,7 @@
       }
 
       document.getElementById('countInfo').textContent = '読込中…';
-      dirtyMemos = {};
-      selectedDate = 'ALL';
+      dirtyRecords = {};
       updateSaveBar();
 
       const cfg = getAppConfig();
@@ -314,7 +342,7 @@
           `<option value="${escapeHtml(m)}" ${m === currentMonth ? 'selected' : ''}>${escapeHtml(m)}</option>`
         ).join('');
 
-        buildDateOptions();
+        buildDateOptions(true);
         renderAll(true);
       } catch (e) {
         document.getElementById('countInfo').textContent = '読込エラー';
@@ -344,20 +372,23 @@
 
       rows.forEach(r => {
         const color = TYPE_COLOR[r.type] || '#4b5563';
-        const isCancel = !r.boardTime && r.memo.includes('キャンセル');
+        const direct = isDirectType(r.type);
+        const isCancel = !r.boardTime && String(r.memo || '').includes('キャンセル');
+
         const popup = `
           <div style="font-size:12px;line-height:1.5;min-width:190px;">
             <b>#${escapeHtml(r.seq)} [${escapeHtml(r.type)}]</b>${isCancel ? ' <span style="color:#d97706;">(キャンセル)</span>' : ''}<br>
-            <b>受注:</b> ${escapeHtml(r.orderTime)}<br>${escapeHtml(r.orderAddr)}<br>
+            ${(!direct && r.orderTime) ? `<b>受注:</b> ${escapeHtml(r.orderTime)}<br>${escapeHtml(r.orderAddr)}<br>` : ''}
             ${r.boardTime ? `<b>乗車:</b> ${escapeHtml(r.boardTime)}<br>${escapeHtml(r.boardAddr)}<br>` : ''}
             ${r.alightTime ? `<b>降車:</b> ${escapeHtml(r.alightTime)}<br>${escapeHtml(r.alightAddr)}<br>` : ''}
-            ${r.pickupDist !== '' ? `迎車直線: ${r.pickupDist}km ` : ''}
-            ${r.rideDist !== '' ? `／ 実車直線: ${r.rideDist}km` : ''}
+            ${(!direct && r.pickupDist !== '') ? `迎車直線: ${r.pickupDist}km ` : ''}
+            ${r.rideDist !== '' ? `${(!direct && r.pickupDist !== '') ? '／ ' : ''}実車直線: ${r.rideDist}km` : ''}
             ${r.memo ? `<br><b>備考:</b> ${escapeHtml(r.memo)}` : ''}
           </div>
         `;
 
-        if (r.orderLat !== null && r.orderLng !== null) {
+        // 手・待の場合は受注ピンと迎車点線を非表示（2点間のみ）
+        if (!direct && r.orderLat !== null && r.orderLng !== null) {
           const pt = [r.orderLat, r.orderLng];
           bounds.push(pt);
           L.marker(pt, { icon: makePin(isCancel ? `${r.seq}×` : r.seq, color, 26) })
@@ -370,7 +401,7 @@
           L.marker(bPt, { icon: makePin('乗' + r.seq, '#16a34a', 26) })
             .bindPopup(popup).addTo(drawLayer);
 
-          if (r.orderLat !== null && r.orderLng !== null) {
+          if (!direct && r.orderLat !== null && r.orderLng !== null) {
             L.polyline([[r.orderLat, r.orderLng], bPt], {
               color: color, weight: 2.5, dashArray: '6, 6', opacity: 0.8
             }).bindPopup(popup).addTo(drawLayer);
@@ -406,28 +437,39 @@
       }
 
       pane.innerHTML = rows.map(r => {
-        const color = TYPE_COLOR[r.type] || '#4b5563';
-        const val = dirtyMemos.hasOwnProperty(r.rowIndex) ? dirtyMemos[r.rowIndex] : r.memo;
-        const isDirty = dirtyMemos.hasOwnProperty(r.rowIndex);
+        const dirty = dirtyRecords[r.rowIndex] || {};
+        const curType = dirty.hasOwnProperty('type') ? dirty.type : r.type;
+        const curMemo = dirty.hasOwnProperty('memo') ? dirty.memo : r.memo;
+        const typeChanged = curType !== r.type;
+        const memoChanged = curMemo !== r.memo;
+        const color = TYPE_COLOR[curType] || '#4b5563';
+        const direct = isDirectType(curType);
+
+        const options = ALL_TYPES.map(t =>
+          `<option value="${t}" ${t === curType ? 'selected' : ''}>${t}</option>`
+        ).join('');
+
         return `
-          <div class="card type-${escapeHtml(r.type)}">
+          <div class="card type-${escapeHtml(curType)}">
             <div class="card-head">
-              <div>
-                <span class="badge" style="background:${color};">${escapeHtml(r.type)}</span>
-                #${escapeHtml(r.seq)}
+              <div class="head-left">
+                <select class="type-select ${typeChanged ? 'dirty' : ''}" style="background:${color};" onchange="onTypeEdit(${r.rowIndex}, this.value)">
+                  ${options}
+                </select>
+                <span>#${escapeHtml(r.seq)}</span>
               </div>
               <div style="font-size:12px;color:#6b7280;">
-                ${r.pickupDist !== '' ? `迎${r.pickupDist}km ` : ''}${r.rideDist !== '' ? `実${r.rideDist}km` : ''}
+                ${(!direct && r.pickupDist !== '') ? `迎${r.pickupDist}km ` : ''}${r.rideDist !== '' ? `実${r.rideDist}km` : ''}
               </div>
             </div>
-            <div class="row-info"><b>受注:</b> ${escapeHtml(r.orderTime)} ${escapeHtml(r.orderAddr)}</div>
+            ${(!direct && r.orderTime) ? `<div class="row-info"><b>受注:</b> ${escapeHtml(r.orderTime)} ${escapeHtml(r.orderAddr)}</div>` : ''}
             ${r.boardTime ? `<div class="row-info"><b>乗車:</b> ${escapeHtml(r.boardTime)} ${escapeHtml(r.boardAddr)}</div>` : ''}
             ${r.alightTime ? `<div class="row-info"><b>降車:</b> ${escapeHtml(r.alightTime)} ${escapeHtml(r.alightAddr)}</div>` : ''}
             <input
               type="text"
-              class="memo-input ${isDirty ? 'dirty' : ''}"
+              class="memo-input ${memoChanged ? 'dirty' : ''}"
               placeholder="備考・メモを入力…"
-              value="${escapeHtml(val)}"
+              value="${escapeHtml(curMemo)}"
               oninput="onMemoEdit(${r.rowIndex}, this)"
             >
           </div>
@@ -435,28 +477,55 @@
       }).join('');
     }
 
+    function syncDirtyEntry(rowIndex) {
+      const rec = allRecords.find(r => r.rowIndex === rowIndex);
+      const entry = dirtyRecords[rowIndex];
+      if (!rec || !entry) return;
+      const sameType = !entry.hasOwnProperty('type') || entry.type === rec.type;
+      const sameMemo = !entry.hasOwnProperty('memo') || entry.memo === rec.memo;
+      if (sameType && sameMemo) {
+        delete dirtyRecords[rowIndex];
+      }
+    }
+
+    function onTypeEdit(rowIndex, newType) {
+      if (!dirtyRecords[rowIndex]) dirtyRecords[rowIndex] = {};
+      dirtyRecords[rowIndex].type = newType;
+      syncDirtyEntry(rowIndex);
+      renderList();
+      updateSaveBar();
+    }
+
     function onMemoEdit(rowIndex, inputEl) {
-      dirtyMemos[rowIndex] = inputEl.value;
-      inputEl.classList.add('dirty');
+      const rec = allRecords.find(r => r.rowIndex === rowIndex);
+      if (!dirtyRecords[rowIndex]) dirtyRecords[rowIndex] = {};
+      dirtyRecords[rowIndex].memo = inputEl.value;
+      syncDirtyEntry(rowIndex);
+      inputEl.classList.toggle('dirty', rec ? inputEl.value !== rec.memo : true);
       updateSaveBar();
     }
 
     function updateSaveBar() {
-      const count = Object.keys(dirtyMemos).length;
+      const count = Object.keys(dirtyRecords).length;
       const bar = document.getElementById('saveBar');
-      const btn = document.getElementById('saveMemoBtn');
+      const btn = document.getElementById('saveBtn');
       bar.style.display = (activeTab === 'list' && count > 0) ? 'block' : 'none';
-      btn.textContent = `💾 変更したメモを保存（${count}件）`;
+      btn.textContent = `💾 変更を保存（${count}件）`;
     }
 
-    async function saveMemos() {
-      const updates = Object.keys(dirtyMemos).map(rowIndex => ({
-        rowIndex: Number(rowIndex),
-        memo: dirtyMemos[rowIndex]
-      }));
+    async function saveChanges() {
+      const updates = Object.keys(dirtyRecords).map(rowIndex => {
+        const rec = allRecords.find(r => r.rowIndex === Number(rowIndex));
+        const d = dirtyRecords[rowIndex];
+        return {
+          rowIndex: Number(rowIndex),
+          type: d.hasOwnProperty('type') ? d.type : rec.type,
+          memo: d.hasOwnProperty('memo') ? d.memo : rec.memo
+        };
+      });
       if (updates.length === 0) return;
 
-      const btn = document.getElementById('saveMemoBtn');
+      const btn = document.getElementById('saveBtn');
       btn.disabled = true;
       btn.textContent = '保存中…';
 
@@ -467,7 +536,7 @@
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
             key: cfg.SECRET_KEY,
-            action: 'updateMemos',
+            action: 'updateRecords',
             month: currentMonth,
             updates: updates
           })
@@ -477,12 +546,15 @@
 
         updates.forEach(u => {
           const rec = allRecords.find(r => r.rowIndex === u.rowIndex);
-          if (rec) rec.memo = u.memo;
+          if (rec) {
+            rec.type = u.type;
+            rec.memo = u.memo;
+          }
         });
-        dirtyMemos = {};
+        dirtyRecords = {};
         renderAll(false);
         updateSaveBar();
-        alert('メモを保存しました');
+        alert('変更を保存しました');
       } catch (e) {
         alert('保存に失敗しました: ' + e.message);
       } finally {
