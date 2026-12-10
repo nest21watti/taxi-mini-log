@@ -36,8 +36,9 @@
       flex-shrink: 0;
     }
     .tab-btn {
-      flex: 1; border: none; padding: 9px; border-radius: 8px;
-      font-size: 14px; font-weight: 700; background: transparent; color: #374151; cursor: pointer;
+      flex: 1; border: none; padding: 9px 4px; border-radius: 8px;
+      font-size: 13px; font-weight: 700; background: transparent; color: #374151; cursor: pointer;
+      white-space: nowrap;
     }
     .tab-btn.active { background: #ffffff; color: #111827; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     .filter-box {
@@ -59,6 +60,15 @@
     .filters label { display: flex; align-items: center; gap: 3px; font-weight: 700; }
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 
+    #spotSearchBox {
+      background: #fff; border-bottom: 1px solid #e5e7eb; padding: 8px 12px;
+      display: none; flex-shrink: 0;
+    }
+    #spotSearchInput {
+      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #cbd5e1;
+      background: #f8fafc; font-size: 14px;
+    }
+
     #mapPane { flex: 1; position: relative; min-height: 0; }
     #map { width: 100%; height: 100%; }
     .legend {
@@ -72,7 +82,7 @@
       margin-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     }
 
-    #listPane {
+    .scroll-pane {
       flex: 1; min-height: 0; overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       padding: 10px 12px calc(32px + env(safe-area-inset-bottom, 0px));
@@ -87,6 +97,7 @@
     .card.type-無 { border-left-color: #d97706; }
     .card.type-手 { border-left-color: #7c3aed; }
     .card.type-待 { border-left-color: #0d9488; }
+    .card.type-spot { border-left-color: #db2777; }
     .card-head {
       display: flex; justify-content: space-between; align-items: center;
       font-weight: 700; font-size: 14px; margin-bottom: 6px; gap: 8px;
@@ -103,6 +114,15 @@
     }
     .type-select option {
       background: #ffffff; color: #111827; font-weight: 700;
+    }
+    .spot-badge {
+      padding: 3px 8px; border-radius: 7px; background: #db2777;
+      color: #fff; font-size: 12px; font-weight: 800;
+    }
+    .gmap-link {
+      text-decoration: none; font-size: 12px; font-weight: 700;
+      color: #0f766e; background: #ccfbf1; padding: 5px 9px; border-radius: 7px;
+      white-space: nowrap;
     }
     .row-info { font-size: 12px; color: #374151; line-height: 1.55; margin-bottom: 4px; }
     .memo-input {
@@ -126,6 +146,12 @@
       color: #fff; font-weight: 800; font-size: 11px; border-radius: 50%;
       border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.45);
     }
+    .marker-spot {
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-weight: 800; font-size: 12px; border-radius: 8px;
+      background: #db2777; border: 2px solid #fff;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.45);
+    }
     .empty-msg { text-align: center; color: #6b7280; padding: 36px 12px; font-size: 14px; }
   </style>
 </head>
@@ -142,9 +168,10 @@
     <div class="tabs">
       <button id="tabMap" class="tab-btn active" onclick="switchTab('map')">🗺️ マップ</button>
       <button id="tabList" class="tab-btn" onclick="switchTab('list')">📝 履歴・メモ</button>
+      <button id="tabSpots" class="tab-btn" onclick="switchTab('spots')">📍 地点</button>
     </div>
 
-    <div class="filter-box">
+    <div id="tripFilterBox" class="filter-box">
       <div class="date-row">
         <span>📅 営業日</span>
         <select id="dateSelect" onchange="onDateChange(this.value)">
@@ -158,18 +185,25 @@
         <label><input type="checkbox" id="fH" checked onchange="renderAll(false)"><span class="dot" style="background:#7c3aed"></span>手</label>
         <label><input type="checkbox" id="fW" checked onchange="renderAll(false)"><span class="dot" style="background:#0d9488"></span>待</label>
         <label><input type="checkbox" id="fCancel" checked onchange="renderAll(false)">キャンセル</label>
+        <label><input type="checkbox" id="fSpot" checked onchange="renderMap(false)"><span class="dot" style="background:#db2777"></span>地点</label>
       </div>
+    </div>
+
+    <div id="spotSearchBox">
+      <input type="text" id="spotSearchInput" placeholder="🔍 名称・メモ・住所で地点を検索…" oninput="renderSpots()">
     </div>
 
     <div id="mapPane">
       <div id="map"></div>
       <div class="legend">
-        番号ピン：受注地 ／ 緑：乗車地 ／ 赤：降車地<br>
+        番号：受注 ／ 緑：乗車 ／ 赤：降車 ／ 📍：登録地点<br>
         点線：受注→乗車 ／ 実線：乗車→降車
       </div>
     </div>
 
-    <div id="listPane"></div>
+    <div id="listPane" class="scroll-pane"></div>
+    <div id="spotsPane" class="scroll-pane"></div>
+
     <div id="saveBar" class="save-bar">
       <button id="saveBtn" class="save-btn" onclick="saveChanges()">💾 変更を保存</button>
     </div>
@@ -191,7 +225,9 @@
     let currentMonth = '';
     let selectedDate = '';
     let allRecords = [];
+    let allSpots = [];
     let dirtyRecords = {};
+    let dirtySpots = {};
     let activeTab = 'map';
 
     const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -236,7 +272,6 @@
       return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
     }
 
-    // 朝5時切り替えの営業日キー（YYYY/MM/DD）と表示名（MM/DD(曜)）を算出
     function getBizDateInfo(str) {
       const d = parseDateTime(str);
       if (!d) return { key: '', label: '' };
@@ -255,10 +290,28 @@
       activeTab = tab;
       document.getElementById('tabMap').classList.toggle('active', tab === 'map');
       document.getElementById('tabList').classList.toggle('active', tab === 'list');
+      document.getElementById('tabSpots').classList.toggle('active', tab === 'spots');
+
+      document.getElementById('tripFilterBox').style.display = tab === 'spots' ? 'none' : 'flex';
+      document.getElementById('spotSearchBox').style.display = tab === 'spots' ? 'block' : 'none';
+
       document.getElementById('mapPane').style.display = tab === 'map' ? 'block' : 'none';
       document.getElementById('listPane').style.display = tab === 'list' ? 'block' : 'none';
+      document.getElementById('spotsPane').style.display = tab === 'spots' ? 'block' : 'none';
+
+      updateCountInfo();
       updateSaveBar();
       syncViewportHeight();
+    }
+
+    function updateCountInfo() {
+      const el = document.getElementById('countInfo');
+      if (activeTab === 'spots') {
+        el.textContent = `地点 ${allSpots.length}件`;
+      } else {
+        el.textContent = `${getFilteredRecords().length}件`;
+      }
+      document.getElementById('tabSpots').textContent = `📍 地点(${allSpots.length})`;
     }
 
     function buildDateOptions(selectLatest) {
@@ -322,6 +375,7 @@
 
       document.getElementById('countInfo').textContent = '読込中…';
       dirtyRecords = {};
+      dirtySpots = {};
       updateSaveBar();
 
       const cfg = getAppConfig();
@@ -335,6 +389,7 @@
 
         currentMonth = data.month;
         allRecords = data.records || [];
+        allSpots = data.spots || [];
 
         const sel = document.getElementById('monthSelect');
         const months = data.months && data.months.length > 0 ? data.months : [currentMonth];
@@ -353,6 +408,8 @@
     function renderAll(fitMap) {
       renderMap(fitMap);
       renderList();
+      renderSpots();
+      updateCountInfo();
     }
 
     function makePin(text, bg, size) {
@@ -364,10 +421,18 @@
       });
     }
 
+    function makeSpotPin() {
+      return L.divIcon({
+        className: '',
+        html: `<div class="marker-spot" style="width:26px;height:26px;">📍</div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13]
+      });
+    }
+
     function renderMap(fitMap) {
       drawLayer.clearLayers();
       const rows = getFilteredRecords();
-      document.getElementById('countInfo').textContent = `${rows.length}件`;
       const bounds = [];
 
       rows.forEach(r => {
@@ -387,7 +452,6 @@
           </div>
         `;
 
-        // 手・待の場合は受注ピンと迎車点線を非表示（2点間のみ）
         if (!direct && r.orderLat !== null && r.orderLng !== null) {
           const pt = [r.orderLat, r.orderLng];
           bounds.push(pt);
@@ -422,9 +486,35 @@
         }
       });
 
-      if (fitMap && bounds.length > 0) {
-        map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+      const spotBounds = [];
+      if (document.getElementById('fSpot').checked) {
+        allSpots.forEach(s => {
+          if (s.lat === null || s.lng === null) return;
+          const pt = [s.lat, s.lng];
+          spotBounds.push(pt);
+          const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
+          const title = s.memo ? escapeHtml(s.memo) : `地点 #${escapeHtml(s.seq)}（メモ未入力）`;
+          const popup = `
+            <div style="font-size:12px;line-height:1.5;min-width:180px;">
+              <b style="color:#db2777;">📍 ${title}</b><br>
+              ${escapeHtml(s.addr)}<br>
+              <span style="color:#6b7280;">登録: ${escapeHtml(s.time)}</span><br>
+              <a href="${gmapUrl}" target="_blank" rel="noopener" style="display:inline-block;margin-top:4px;color:#0f766e;font-weight:700;">Googleマップで開く ↗</a>
+            </div>
+          `;
+          L.marker(pt, { icon: makeSpotPin(), zIndexOffset: 200 })
+            .bindPopup(popup).addTo(drawLayer);
+        });
       }
+
+      if (fitMap) {
+        if (bounds.length > 0) {
+          map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+        } else if (spotBounds.length > 0) {
+          map.fitBounds(spotBounds, { padding: [30, 30], maxZoom: 16 });
+        }
+      }
+      updateCountInfo();
     }
 
     function renderList() {
@@ -477,6 +567,50 @@
       }).join('');
     }
 
+    function renderSpots() {
+      const pane = document.getElementById('spotsPane');
+      const kw = (document.getElementById('spotSearchInput').value || '').trim().toLowerCase();
+
+      const rows = allSpots.slice().reverse().filter(s => {
+        if (!kw) return true;
+        const curMemo = dirtySpots.hasOwnProperty(s.rowIndex) ? dirtySpots[s.rowIndex] : s.memo;
+        const hay = `${s.seq} ${curMemo} ${s.addr} ${s.time}`.toLowerCase();
+        return hay.includes(kw);
+      });
+
+      if (rows.length === 0) {
+        pane.innerHTML = `<div class="empty-msg">${allSpots.length === 0 ? '登録された地点はまだありません<br>記録画面の「📍地点」から追加できます' : '検索に一致する地点がありません'}</div>`;
+        return;
+      }
+
+      pane.innerHTML = rows.map(s => {
+        const curMemo = dirtySpots.hasOwnProperty(s.rowIndex) ? dirtySpots[s.rowIndex] : s.memo;
+        const memoChanged = curMemo !== s.memo;
+        const hasCoord = s.lat !== null && s.lng !== null;
+        const gmapUrl = hasCoord ? `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}` : '';
+
+        return `
+          <div class="card type-spot">
+            <div class="card-head">
+              <div class="head-left">
+                <span class="spot-badge">📍 #${escapeHtml(s.seq)}</span>
+                <span style="font-size:12px;color:#6b7280;font-weight:600;">${escapeHtml(s.time)}</span>
+              </div>
+              ${hasCoord ? `<a class="gmap-link" href="${gmapUrl}" target="_blank" rel="noopener">🗺️ Googleマップ</a>` : ''}
+            </div>
+            <div class="row-info"><b>住所:</b> ${escapeHtml(s.addr || '（位置情報なし）')}</div>
+            <input
+              type="text"
+              class="memo-input ${memoChanged ? 'dirty' : ''}"
+              placeholder="名称・目印・お客様メモを入力…"
+              value="${escapeHtml(curMemo)}"
+              oninput="onSpotMemoEdit(${s.rowIndex}, this)"
+            >
+          </div>
+        `;
+      }).join('');
+    }
+
     function syncDirtyEntry(rowIndex) {
       const rec = allRecords.find(r => r.rowIndex === rowIndex);
       const entry = dirtyRecords[rowIndex];
@@ -505,15 +639,79 @@
       updateSaveBar();
     }
 
+    function onSpotMemoEdit(rowIndex, inputEl) {
+      const spot = allSpots.find(s => s.rowIndex === rowIndex);
+      if (spot && inputEl.value === spot.memo) {
+        delete dirtySpots[rowIndex];
+        inputEl.classList.remove('dirty');
+      } else {
+        dirtySpots[rowIndex] = inputEl.value;
+        inputEl.classList.add('dirty');
+      }
+      updateSaveBar();
+    }
+
     function updateSaveBar() {
-      const count = Object.keys(dirtyRecords).length;
       const bar = document.getElementById('saveBar');
       const btn = document.getElementById('saveBtn');
-      bar.style.display = (activeTab === 'list' && count > 0) ? 'block' : 'none';
-      btn.textContent = `💾 変更を保存（${count}件）`;
+
+      if (activeTab === 'list') {
+        const count = Object.keys(dirtyRecords).length;
+        bar.style.display = count > 0 ? 'block' : 'none';
+        btn.textContent = `💾 履歴の変更を保存（${count}件）`;
+      } else if (activeTab === 'spots') {
+        const count = Object.keys(dirtySpots).length;
+        bar.style.display = count > 0 ? 'block' : 'none';
+        btn.textContent = `💾 地点メモを保存（${count}件）`;
+      } else {
+        bar.style.display = 'none';
+      }
     }
 
     async function saveChanges() {
+      const btn = document.getElementById('saveBtn');
+      const cfg = getAppConfig();
+
+      if (activeTab === 'spots') {
+        const updates = Object.keys(dirtySpots).map(rowIndex => ({
+          rowIndex: Number(rowIndex),
+          memo: dirtySpots[rowIndex]
+        }));
+        if (updates.length === 0) return;
+
+        btn.disabled = true;
+        btn.textContent = '保存中…';
+        try {
+          const res = await fetch(cfg.GAS_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              key: cfg.SECRET_KEY,
+              action: 'updateSpots',
+              updates: updates
+            })
+          });
+          const data = await res.json();
+          if (data.status !== 'success') throw new Error(data.message);
+
+          updates.forEach(u => {
+            const spot = allSpots.find(s => s.rowIndex === u.rowIndex);
+            if (spot) spot.memo = u.memo;
+          });
+          dirtySpots = {};
+          renderMap(false);
+          renderSpots();
+          updateSaveBar();
+          alert('地点メモを保存しました');
+        } catch (e) {
+          alert('保存に失敗しました: ' + e.message);
+        } finally {
+          btn.disabled = false;
+          updateSaveBar();
+        }
+        return;
+      }
+
       const updates = Object.keys(dirtyRecords).map(rowIndex => {
         const rec = allRecords.find(r => r.rowIndex === Number(rowIndex));
         const d = dirtyRecords[rowIndex];
@@ -525,11 +723,8 @@
       });
       if (updates.length === 0) return;
 
-      const btn = document.getElementById('saveBtn');
       btn.disabled = true;
       btn.textContent = '保存中…';
-
-      const cfg = getAppConfig();
       try {
         const res = await fetch(cfg.GAS_URL, {
           method: 'POST',
