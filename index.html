@@ -266,6 +266,7 @@
       });
     }
 
+    // 高精度GPSがタイムアウトした場合はネットワーク測位＋直近キャッシュで自動リトライ
     function captureGps() {
       return new Promise(resolve => {
         if (!navigator.geolocation) {
@@ -274,8 +275,14 @@
         }
         navigator.geolocation.getCurrentPosition(
           pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-          () => resolve({ lat: '', lng: '' }),
-          { enableHighAccuracy: true, timeout: 5000, maximumAge: 15000 }
+          () => {
+            navigator.geolocation.getCurrentPosition(
+              pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+              () => resolve({ lat: '', lng: '' }),
+              { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+            );
+          },
+          { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
         );
       });
     }
@@ -339,7 +346,6 @@
       }
     }
 
-    // 地点登録（1タップでGPS取得＆地点リストタブへ即送信）
     function recordSpot() {
       if (tapLocked) return;
       if (!hasValidConfig()) {
