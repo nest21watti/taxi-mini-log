@@ -61,10 +61,12 @@
     }
     .big-btn:active { transform: translateY(3px); box-shadow: 0 3px 0 rgba(0,0,0,0.35); }
     .big-btn.orange { background: #d97706; font-size: 48px; }
-    .big-btn.orange-sub { background: #b45309; font-size: 44px; }
+    .big-btn.orange-sub { background: #b45309; font-size: 46px; }
+    .big-btn.spot { background: #0f766e; font-size: 34px; }
     .big-btn.blue { background: #2563eb; font-size: 84px; }
     .big-btn.red { background: #dc2626; font-size: 84px; }
-    .mini-cap { font-size: 13px; font-weight: 700; opacity: 0.92; margin-top: 4px; }
+    .spot-icon { font-size: 26px; line-height: 1; margin-bottom: 4px; }
+    .mini-cap { font-size: 12px; font-weight: 700; opacity: 0.92; margin-top: 4px; }
     .sub-caption { font-size: 16px; font-weight: 600; opacity: 0.92; margin-top: 8px; }
 
     .footer-actions {
@@ -137,6 +139,9 @@
         </button>
       </div>
       <div class="btn-row">
+        <button class="big-btn spot" onclick="recordSpot()">
+          <span class="spot-icon">📍</span>地点<span class="mini-cap">現在地を登録</span>
+        </button>
         <button class="big-btn orange-sub" onclick="startOrder('手')">
           手<span class="mini-cap">手上げ（即実車）</span>
         </button>
@@ -245,8 +250,8 @@
       return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
     }
 
-    function buzz() {
-      if (navigator.vibrate) navigator.vibrate(40);
+    function buzz(pattern) {
+      if (navigator.vibrate) navigator.vibrate(pattern || 40);
     }
 
     function lockTap() {
@@ -332,6 +337,32 @@
         pill.textContent = '記録準備OK';
         pill.classList.add('ok');
       }
+    }
+
+    // 地点登録（1タップでGPS取得＆地点リストタブへ即送信）
+    function recordSpot() {
+      if (tapLocked) return;
+      if (!hasValidConfig()) {
+        openConfig();
+        return;
+      }
+      lockTap();
+      buzz([30, 50, 30]);
+
+      const now = formatNow();
+      updateStatusPill('📍 地点を取得・送信中…');
+
+      captureGps().then(pos => {
+        sendQueue.push({
+          action: 'saveSpot',
+          time: now,
+          lat: pos.lat,
+          lng: pos.lng,
+          memo: ''
+        });
+        saveQueue();
+        flushQueue(false, '📍 地点を登録しました ✔');
+      });
     }
 
     function startOrder(type) {
@@ -481,7 +512,6 @@
       const willDirect = isDirectType(newType);
 
       if (!wasDirect && willDirect) {
-        // G/U/無 → 手/待
         if (activeTrip.step === 'board') {
           activeTrip.boardTime = activeTrip.orderTime;
           activeTrip.boardLat = activeTrip.orderLat;
@@ -501,7 +531,6 @@
           if (gpsPromises[id]?.order) delete gpsPromises[id].order;
         }
       } else if (wasDirect && !willDirect) {
-        // 手/待 → G/U/無（1点目のみの状態なら受注へ戻し🔵実へ）
         if (activeTrip.step === 'alight' && !activeTrip.orderTime) {
           activeTrip.orderTime = activeTrip.boardTime;
           activeTrip.orderLat = activeTrip.boardLat;
@@ -579,7 +608,7 @@
       flushQueue();
     }
 
-    async function flushQueue(manual) {
+    async function flushQueue(manual, doneMsg) {
       if (!hasValidConfig()) {
         if (manual) openConfig();
         return;
@@ -612,7 +641,7 @@
 
       isFlushing = false;
       if (sendQueue.length === 0) {
-        updateStatusPill('送信完了 ✔', true);
+        updateStatusPill(doneMsg || '送信完了 ✔', true);
         setTimeout(() => updateStatusPill(), 2500);
       } else {
         updateStatusPill();
